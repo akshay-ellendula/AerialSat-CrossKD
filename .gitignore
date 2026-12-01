@@ -1,0 +1,46 @@
+# Secrets & Credentials (never commit)
+.env
+.env.*
+secrets/
+kaggle.json
+kaggle*.json
+*.pem
+*.key
+
+# Staging / Temporary Downloads
+staging/
+docs_input/
+
+# Model Weights & Checkpoints (>50 MB / binary artifacts)
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+checkpoints/
+weights/
+
+# Datasets & Raw Images
+data/raw/
+data/NWPU*/
+*.zip
+*.tar
+*.tar.gz
+
+# Python & Jupyter Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,10 @@
+pair,role,teacher_backbone,student_backbone,method,kaggle_account,kaggle_kernel,version,map,map_50,map_75,map_large
+Pair 1,Teacher,ResNet-101,-,Baseline,ellendulaakshay,teacher,v2,0.4698,0.8427,0.4872,0.4373
+Pair 1,Student Base,-,ResNet-50,Baseline,akshayellendula,teacher-50,v8,0.4655,0.8458,0.4862,0.5059
+Pair 1,Normal KD,ResNet-101,ResNet-50,Feature MSE (alpha=0.5),ellendulaakshay,noraml-kd,v1,0.4064,0.7628,0.3822,0.4200
+Pair 2,Student Base,-,ResNet-18,Baseline,ellendulaakshay,resnet-18,v1,0.3784,0.7089,,
+Pair 2,Normal KD,ResNet-50,ResNet-18,Feature MSE (alpha=0.5),akshayellendula,normal-kd50-18,v4,0.3356,0.6357,0.3225,0.3692
+Pair 2,CrossKD,ResNet-50,ResNet-18,Cross-Head KD,akshayellendula,crosskd-50-18,v4,0.2407,0.4212,0.2726,0.3021
+Pair 3,Student Base,-,MobileNetV3-Small,Baseline,akshayellendula,student-mnv3,v8,0.3205,0.6856,0.2624,0.3557
+Pair 3,Normal KD,ResNet-50,MobileNetV3-Small,Feature MSE (alpha=0.5),akshayellendula,noraml-kd-50-v3,v6,0.2845,0.5961,,
+Pair 3,CrossKD,ResNet-50,MobileNetV3-Small,Cross-Head KD,akshayellendula,cross-kd-50-mv3,v2,0.3092,0.6665,0.2298,0.3974

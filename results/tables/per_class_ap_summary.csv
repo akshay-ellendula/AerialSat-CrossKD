@@ -1,0 +1,13 @@
+class,fcos_r50_ap,crosskd_fcos_r18_ap,retinanet_r50_ap,fg_crosskd_mobilenetv3_ap
+Airplane,0.6357,0.5569,0.5732,0.4215
+Ship,0.6032,0.5529,0.5968,0.3726
+Storage Tank,0.6423,0.6486,0.4580,0.5007
+Baseball Diamond,0.6897,0.6573,0.6945,0.6243
+Tennis Court,0.5549,0.4613,0.4789,0.1332
+Basketball Court,0.4554,0.3587,0.3535,0.1279
+Ground Track Field,0.7443,0.7177,0.5991,0.3730
+Harbor,0.2737,0.2661,0.2229,0.0523
+Bridge,0.2006,0.1161,0.2231,0.1445
+Vehicle,0.5435,0.3872,0.4330,0.2615
+Overall_mAP,0.5343,0.4723,0.4633,0.3011
+Overall_mAP50,0.8964,0.8566,0.8472,0.6197
