@@ -62,4 +62,4 @@ Unified recipe: `torchvision.transforms.v2` (`HFlip 0.5`, `VFlip 0.3`, `Photomet
 | Per-Class AP Summary | `results/tables/per_class_ap_summary.csv` | `anveshcheela/crosskd-fcos` `v1` & `fg-crosskd-benchmark` `v3` logs |
 | Pareto Frontier Plot | `results/figures/pareto_efficiency.png` | `anveshcheela/crosskd-fcos` `v1` |
 | KD Method Comparison Bar | `results/figures/kd_comparison_bar.png` | `docs/presentations/BTP_Final_Evaluation_PPT.pptx` (Slide 9) |
-| Qualitative Panels (`044`, `429`, `311`, `314`) | `results/figures/vis_comparison_1.png` .. `vis_comparison_4.png` | `anveshcheela/crosskd-fcos` `v1` |
+| Qualitative Panels (`429`, `314`, `311`, `044`) | `results/figures/vis_comparison_1.png` .. `vis_comparison_4.png` | `anveshcheela/crosskd-fcos` `v1` (`1=429.jpg`, `2=314.jpg`, `3=311.jpg`, `4=044.jpg`) |

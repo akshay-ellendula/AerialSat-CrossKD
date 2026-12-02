@@ -100,11 +100,11 @@ Vanilla CrossKD on `RetinaNet-MobileNetV3-Small` (`8.86M` params, `33.9 MB`) suf
 ### Qualitative Aerial Detection Panels (`044.jpg`, `429.jpg`, `311.jpg`, `314.jpg`)
 | Dense Airplanes (`044.jpg`) | Tiny Urban Vehicles (`429.jpg`) |
 | :---: | :---: |
-| ![Dense Airplanes](results/figures/vis_comparison_1.png) | ![Tiny Urban Vehicles](results/figures/vis_comparison_2.png) |
+| ![Dense Airplanes](results/figures/vis_comparison_4.png) | ![Tiny Urban Vehicles](results/figures/vis_comparison_1.png) |
 
 | Coastal Ships & Tanks (`311.jpg`) | Dense Storage Tank Clusters (`314.jpg`) |
 | :---: | :---: |
-| ![Coastal Ships and Tanks](results/figures/vis_comparison_3.png) | ![Dense Storage Tanks](results/figures/vis_comparison_4.png) |
+| ![Coastal Ships and Tanks](results/figures/vis_comparison_3.png) | ![Dense Storage Tanks](results/figures/vis_comparison_2.png) |
 
 ---
 
@@ -117,17 +117,17 @@ btp-aerial-crosskd-satellite/
 ├── requirements.txt
 ├── .gitignore
 ├── docs/
-│   ├── reports/                        # Final Word Report, IEEE Final PDFs, Sem 6 Report & Results
+│   ├── reports/                        # Final Word Report, IEEE Final PDF, Sem 6 Report & Results
 │   │   ├── IEEE_BTP_Final_Project_Report.pdf
-│   │   ├── Efficient_Detection_in_Aerial_Images_for_Resource-Limited_Satellites.pdf
 │   │   ├── BTP_Final_Evaluation_Report.docx
 │   │   ├── BTP_SEM6_REPORT.pdf
 │   │   └── BTP_SEM6_RESULTS.pdf
+│   ├── latex/                          # Complete IEEEtran LaTeX source (main.tex)
 │   ├── presentations/                  # Sem 6, Sem 7 Mid-Eval, and Sem 7 Final PPTs
 │   │   ├── BTP_Final_Evaluation_PPT.pptx
 │   │   ├── BTP_Mid_Evaluation_PPT.pptx
 │   │   └── BTP_SEM6_PPT.pptx
-│   └── references/                     # Wang et al., CrossKD (CVPR 2024)
+│   └── references/                     # Wang et al. (CVPR 2024) & Li et al. (IEEE GRSL 2022)
 ├── src/
 │   ├── dataset.py                      # NWPU VHR-10 loader, transforms.v2, seed=42 split
 │   ├── anchors_kmeans.py               # 1D K-means anchor optimization

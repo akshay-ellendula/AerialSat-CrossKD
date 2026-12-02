@@ -1,0 +1,536 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../../results/figures/}{./figures/}}
+
+\begin{document}
+
+\title{Efficient Object Detection in Aerial Imagery for Resource-Limited Satellites: Cross-Head Knowledge Distillation, Anchor-Free Architectures, and Edge Benchmarking\\[0.4em]
+{\large\normalfont Bachelor of Technology Project (BTP) Final Technical Report --- Consolidated Progress Across Semester 6, Semester 7 Mid Evaluation, and Semester 7 Final Evaluation}}
+
+\author{
+\IEEEauthorblockN{Akshay Ellendula}
+\IEEEauthorblockA{Roll No.: S20230010079\\
+Dept.\ of Computer Science and Engineering\\
+Indian Institute of Information Technology, Sri City\\
+Andhra Pradesh, India\\
+\texttt{akshay.e23@iiits.in}}
+\and
+\IEEEauthorblockN{Cheela Anvesh}
+\IEEEauthorblockA{Dept.\ of Computer Science and Engineering\\
+Indian Institute of Information Technology, Sri City\\
+Andhra Pradesh, India\\
+\texttt{anvesh.c23@iiits.in}}
+}
+
+\maketitle
+
+\begin{abstract}
+Deploying accurate object detectors directly on board Earth observation satellites and edge platforms remains a major challenge due to strict constraints on power, memory, storage, and compute throughput. While Knowledge Distillation (KD) is widely adopted to compress heavy ground-trained teacher detectors into compact student networks, small-scale multi-scale aerial datasets behave substantially differently from large natural-image benchmarks such as MS COCO. This report presents a comprehensive, three-phase Bachelor of Technology Project (BTP) investigation spanning Semester 6, Semester 7 Mid Evaluation, and Semester 7 Final Evaluation on the NWPU VHR-10 aerial detection benchmark using a self-contained PyTorch and TorchVision pipeline independent of MMDetection. Across 14 unified experiments and initial baseline studies, we evaluate anchor-based (RetinaNet), anchor-free (FCOS), and modern convolutional (ConvNeXt-Tiny) architectures alongside feature-based Normal KD, Cross-Head Knowledge Distillation (CrossKD, CVPR 2024), dataset-specific K-means anchor optimization, ultra-lightweight MobileNetV3-Small edge distillation, diagnostic Foreground-Masked CrossKD (FG-CrossKD), and a novel extension of CrossKD to anchor-free FCOS with Centerness branch distillation. Our results establish two central conclusions: (1) architectural choice outweighs naive KD on anchor-based detectors---transitioning from RetinaNet-R18 (77.40\% mAP\textsubscript{50}, 624.7 GFLOPs) to anchor-free FCOS-R18 (84.21\% mAP\textsubscript{50}, 190.0 GFLOPs) yields a +6.81\% gain at $2.7\times$ higher GPU throughput; and (2) our novel CrossKD-FCOS formulation with GroupNorm tower interception, BoxLinearCoder GIoU, candidate-focused QFL, and Centerness BCE overcomes the small-data RetinaNet KD bottleneck, boosting FCOS-R18 to 0.4723 mAP (85.66\% mAP\textsubscript{50}, 49.97\% mAP\textsubscript{75}, +3.37 mAP\textsubscript{75})---surpassing even the RetinaNet-R50 teacher (0.4625 mAP) at $3.6\times$ fewer FLOPs and $3.0\times$ higher GPU FPS.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Aerial object detection, CrossKD, FCOS, knowledge distillation, model compression, NWPU VHR-10, resource-limited satellites, RetinaNet.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+On-board object detection in very-high-resolution (VHR) remote sensing imagery is foundational for modern space-based information systems supporting maritime surveillance, disaster response, infrastructure monitoring, and urban mapping~\cite{cheng2014nwpu,li2022simplecnn}. Traditional space-to-ground pipelines transmit raw imagery to terrestrial servers for inference and return processed commands to orbit, incurring unacceptable latency and downlink bandwidth bottlenecks~\cite{li2022simplecnn}. Realizing autonomous on-board inference, however, is constrained by four primary satellite hardware limitations: power, installation footprint, heat dissipation, and payload weight. Consequently, orbital processors demand compact detectors with minimal storage size, low peak video memory (VRAM), low floating-point operations (GFLOPs), and high frame rates.
+
+Aerial imagery simultaneously introduces severe computer vision challenges. Targets span extreme multi-scale variations---in NWPU VHR-10~\cite{cheng2014nwpu}, median object dimensions vary by nearly $6\times$, from tiny vehicles ($\sim$43.1 px) to sprawling ground track fields ($\sim$245.7 px)---and frequently appear in dense clusters such as parked aircraft, coastal ships, and storage tank farms against cluttered backgrounds. Deep convolutional object detectors achieve strong accuracy on such scenes, yet their parameter counts and computational loads prohibit direct orbital deployment.
+
+Knowledge Distillation (KD)~\cite{hinton2015distilling} offers a principled model-compression paradigm by transferring learned representations from a high-capacity ground-trained teacher to a compact student without increasing inference cost. In object detection, feature-imitation KD~\cite{romero2015fitnets,cao2022pkd} aligns intermediate Feature Pyramid Network (FPN) maps via Mean Squared Error (MSE), whereas prediction-mimicking KD~\cite{zheng2022ld} transfers classification and localization outputs. As analyzed by Wang et al.~\cite{wang2024crosskd}, conventional prediction mimicking and feature imitation suffer from a fundamental \textit{target and gradient conflict}: the student detection head receives contradictory supervision from ground-truth labels and imperfect teacher predictions simultaneously. Cross-Head Knowledge Distillation (CrossKD)~\cite{wang2024crosskd} resolves this conflict by routing the student's intermediate head features through the frozen upper layers of the teacher's head, cleanly decoupling ground-truth supervision from distillation gradients.
+
+\subsection{BTP Progression Across Evaluation Phases}
+
+To address both the scientific objectives and the structured milestones of our BTP, the project was executed across three sequential phases summarized in Table~\ref{tab:btp_evolution}. Work conducted from the start of the BTP through the previous evaluation comprises \textbf{Phase I} (Semester 6) and \textbf{Phase II} (Semester 7 Mid Evaluation), while work completed after the last evaluation comprises \textbf{Phase III} (Semester 7 Final Evaluation), fulfilling every technical commitment made during the Mid Evaluation.
+
+\begin{table*}[t]
+\centering
+\caption{Chronological Evolution of the BTP Across Semester 6, Semester 7 Mid Evaluation, and Semester 7 Final Evaluation.}
+\label{tab:btp_evolution}
+\begin{tabular}{p{1.4cm}p{2.7cm}p{5.8cm}p{6.0cm}}
+\toprule
+\textbf{Phase} & \textbf{Evaluation Milestone} & \textbf{Core Technical Scope \& Experiments} & \textbf{Key Outcomes \& Decisions} \\
+\midrule
+\textbf{Phase I} & Start of BTP $\rightarrow$ Semester 6 Evaluation &
+Attempted DOTA-v1.0 (OBB, 22 GB) on Kaggle T4 GPUs; transitioned to NWPU VHR-10 (HBB, 77 MB); built standalone PyTorch/TorchVision RetinaNet Normal KD \& CrossKD for 3 pairs (R101$\rightarrow$R50, R50$\rightarrow$R18, R50$\rightarrow$MobileNetV3-Small). &
+Proved feasibility independent of MMDetection; revealed severe small-data KD degradation on RetinaNet (550 images); observed CrossKD preserving large-object accuracy on heterogeneous MobileNetV3 ($\text{mAP}_L = 0.3974$). \\
+\addlinespace[4pt]
+\textbf{Phase II} & Semester 6 $\rightarrow$ Semester 7 Mid Evaluation &
+Added detection-aware \texttt{transforms.v2} augmentations, 500-iter warmup, grad clipping; K-means anchor clustering on 3,896 GT boxes; KD weight ablation ($\alpha = 1.0 \rightarrow 0.25$); tested modern ConvNeXt-Tiny backbone and anchor-free FCOS-R50 baseline. &
+Discovered 40\% collapse from teacher-student anchor mismatch; $\alpha = 0.25$ improved CrossKD by +33\% ($2.4\times$ over Normal KD); ConvNeXt-Tiny struggled under SGD (0.3110 mAP); FCOS-R50 (0.5318 mAP) beat RetinaNet-R101 (0.4780 mAP). \\
+\addlinespace[4pt]
+\textbf{Phase III} & Mid Evaluation $\rightarrow$ Semester 7 Final Evaluation (New Work) &
+Delivered all 3 Mid-Eval commitments: (1) Ultra-lightweight RetinaNet-MobileNetV3-Small (8.86M) + Foreground-Masked CrossKD diagnostic study; (2) Novel \textbf{CrossKD-FCOS} with GroupNorm hold, BoxLinearCoder GIoU, and Centerness BCE KD; (3) Full 7-model hardware profiling, 10-class AP breakdown, and qualitative visuals. &
+\textbf{Breakthrough:} CrossKD-FCOS-R18 achieved \textbf{0.4723 mAP} (\textbf{85.66\%} mAP\textsubscript{50}, \textbf{49.97\%} mAP\textsubscript{75}), gaining +1.42 mAP (+3.37 mAP\textsubscript{75}) over FCOS-R18 baseline and outperforming RetinaNet-R50 teacher at $3.6\times$ fewer FLOPs and $3.0\times$ GPU FPS. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Summary of Contributions}
+
+The principal contributions of this BTP (summarized against baseline CrossKD in Table~\ref{tab:novelty_comparison}) are as follows:
+\begin{enumerate}
+\item \textbf{Novel CrossKD-FCOS with Centerness Distillation (Post-Mid Work):} We extend CrossKD to TorchVision's anchor-free \texttt{FCOSHead}, handling \texttt{(Conv2d, GroupNorm(32), ReLU)} head towers, \texttt{BoxLinearCoder} regression decoding, candidate-focused Quality Focal Loss, foreground-masked GIoU, and a novel foreground-masked Centerness BCE distillation branch via a single-pass \texttt{FeatureHook}. This delivers +1.42 mAP (+3.37 mAP\textsubscript{75}, +2.01 mAR@100) over FCOS-R18 at zero inference overhead.
+\item \textbf{Comprehensive 14-Experiment Benchmark Independent of MMDetection:} We provide a fully self-contained, reproducible PyTorch/TorchVision codebase systematically evaluating anchor-based RetinaNet, anchor-free FCOS, and ConvNeXt-Tiny across Normal KD, CrossKD, FG-CrossKD, and CrossKD-FCOS.
+\item \textbf{Ultra-Lightweight Edge Study \& Diagnostic Ablation (Post-Mid Work):} We evaluate RetinaNet-MobileNetV3-Small (8.86M parameters, 33.9 MB) under standard CrossKD and Foreground-Masked CrossKD, empirically proving the architectural and small-sample ceiling of anchor-based RetinaNet KD on 550 aerial images.
+\item \textbf{Dataset-Specific Anchor Optimization \& Consistency Proof:} Using K-means clustering on all 3,896 NWPU VHR-10 ground-truth boxes, we derive aerial-specific anchor priors and demonstrate that teacher-student anchor mismatch induces a 40\% mAP collapse in CrossKD.
+\item \textbf{Satellite Hardware Efficiency Profiling \& Pareto Analysis (Post-Mid Work):} We benchmark parameter count, disk footprint, GFLOPs, T4 GPU and CPU latency/FPS, and peak VRAM across all 7 architectures, establishing the exact Pareto frontier for orbital deployment.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{Architectural Comparison Between Baseline CrossKD (CVPR 2024) and Our Novel Extensions.}
+\label{tab:novelty_comparison}
+\begin{tabular}{p{3.4cm}p{5.5cm}p{7.1cm}}
+\toprule
+\textbf{Architectural Dimension} & \textbf{Baseline CrossKD (Wang et al., CVPR 2024)} & \textbf{Our Novel Extensions (This Work)} \\
+\midrule
+Detector Paradigm & Anchor-based RetinaNet / GFL & \textbf{Anchor-Free FCOS (\texttt{CrossKDFCOSModule})} \\
+Head Tower Interception & \texttt{[Conv2d, ReLU]} blocks & \textbf{\texttt{FCOSHead} \texttt{[Conv2d, GroupNorm(32), ReLU]} hold post-GN, pre-ReLU ($k=3$)} \\
+Regression Decoding \& Loss & Anchor-based delta decode + GIoU & \textbf{\texttt{F.relu(bbox\_reg)} + \texttt{BoxLinearCoder} decode + FG-masked GIoU ($w = \text{joint}^2$)} \\
+3rd Prediction Branch & None (2 branches: cls, reg) & \textbf{Novel Centerness (\texttt{bbox\_ctrness}) FG-masked BCE distillation} \\
+Edge Small-Object Fix & Unmasked QFL + dense conf-weighted GIoU & \textbf{FG-CrossKD: Candidate-focused QFL + FG-masked GIoU ($\text{conf}^t > 0.15$)} \\
+Aerial Anchor Geometry & MS COCO priors $(32\dots512)$, $(0.5, 1.0, 2.0)$ & \textbf{K-Means over 3,896 NWPU boxes $\rightarrow (45,72,109,199,287)$, $(0.9,1.54,2.9)$} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Related Work}
+
+\subsection{One-Stage Object Detection}
+Modern object detectors are broadly categorized into two-stage frameworks (e.g., Faster R-CNN) and one-stage dense detectors. RetinaNet~\cite{lin2017focal} bridged the accuracy gap between one-stage and two-stage detectors by pairing a Feature Pyramid Network (FPN)~\cite{lin2017fpn} with Focal Loss to suppress extreme foreground-background class imbalance. However, RetinaNet relies on hand-crafted multi-scale anchor boxes, which introduce substantial hyperparameter sensitivity and computational redundancy in densely packed scenes. FCOS~\cite{tian2019fcos} eliminates predefined anchors entirely, formulating detection as per-pixel $(l, t, r, b)$ bounding-box distance regression coupled with a dedicated \textit{centerness} branch that down-weights low-quality off-center predictions during non-maximum suppression.
+
+\subsection{Knowledge Distillation for Object Detection}
+Hinton et al.~\cite{hinton2015distilling} pioneered logit-based KD for image classification, while FitNets~\cite{romero2015fitnets} extended distillation to intermediate feature hints. For dense object detection, extreme background dominance motivated specialized feature-imitation schemes including FGD~\cite{yang2022fgd} (focal and global attention masks) and PKD~\cite{cao2022pkd} (Pearson correlation normalization), as well as prediction-level approaches such as Localization Distillation (LD)~\cite{zheng2022ld} based on Generalized Focal Loss (GFL)~\cite{li2020gfl}. CrossKD~\cite{wang2024crosskd} demonstrated that routing student head features into the frozen teacher head resolves target conflict between ground-truth assignment and teacher soft targets, surpassing state-of-the-art feature-imitation methods on MS COCO.
+
+\subsection{Resource-Limited Aerial Object Detection}
+Remote sensing benchmarks such as NWPU VHR-10~\cite{cheng2014nwpu}, DOTA~\cite{xia2018dota}, and DIOR~\cite{li2020dior} highlight the scale diversity and background complexity of overhead imagery. Addressing orbital resource constraints directly, Li et al.~\cite{li2022simplecnn} proposed a lightweight 16-layer Simple-CNN for resource-limited satellites utilizing Group Normalization for small-batch stability, K-means anchor recalculation on NWPU VHR-10, and a location-aware Change-IoU loss, achieving 68.9\% mAP at 90 M model size. Our work extends this line of research by combining modern anchor-free architectures with cross-head knowledge distillation and rigorous GPU/CPU edge profiling.
+
+\section{Methodology}
+
+\subsection{Detection Architectures and Backbones}
+We evaluate three detector families built on top of multi-scale FPNs:
+\begin{itemize}
+\item \textbf{RetinaNet (Anchor-Based):} Uses a backbone with FPN producing pyramid levels $P_2$--$P_7$ (or $P_3$--$P_7$), feeding two parallel 4-layer $3\times 3$ convolutional sub-networks (classification and box regression) trained with Focal Loss and $L_1$/Smooth-$L_1$ loss. We evaluate four backbones: ResNet-101~\cite{he2016resnet} (50.56M total params), ResNet-50 (31.62M), ResNet-18 (18.59M), and MobileNetV3-Small~\cite{howard2019mobilenetv3} (8.86M total params in Phase III; inverted residual blocks with Hard-Swish and depthwise separable convolutions). In addition, we evaluate \textbf{ConvNeXt-Tiny}~\cite{liu2022convnext} (35.93M total params; LayerNorm, GELU, depthwise convolutions; strides 8, 16, 32 with channels $[192, 384, 768]$ projected via FPN) as a modern teacher backbone.
+\item \textbf{FCOS (Anchor-Free):} Eliminates anchor boxes by predicting class logits, positive $(l, t, r, b)$ box offsets via \texttt{F.relu()} and \texttt{BoxLinearCoder}, and a centerness score per spatial location across FPN levels $P_3$--$P_7$ (strides 8--128). Each FCOS head tower consists of four blocks of \texttt{(Conv2d, GroupNorm(32), ReLU)}, providing strong stability under small training batches. We evaluate FCOS with ResNet-50 (32.08M params) as teacher and ResNet-18 (19.11M params) as student.
+\end{itemize}
+
+\subsection{Dataset-Specific K-Means Anchor Optimization}
+Default RetinaNet anchor priors tuned for MS COCO span sizes $(32, 64, 128, 256, 512)$ px with aspect ratios $(0.5, 1.0, 2.0)$, which poorly match nadir satellite geometries. Following~\cite{li2022simplecnn}, we perform K-means clustering across all 3,896 ground-truth bounding boxes of NWPU VHR-10 using the IoU distance metric:
+\begin{equation}
+d(\text{box}, \text{centroid}) = 1 - \text{IoU}(\text{box}, \text{centroid}).
+\label{eq:kmeans}
+\end{equation}
+Clustering with $K = 5$ scales and $K = 3$ aspect ratios yields dataset-specific optimal priors of sizes $(45, 72, 109, 199, 287)$ px and aspect ratios $(0.9, 1.54, 2.9)$, shifting capacity downward toward compact aerial objects. Critically, in cross-head distillation, the teacher's regression head decodes offsets relative to its anchor geometry; hence teacher and student must share identical anchor definitions to avoid severe coordinate-frame mismatch.
+
+\subsection{Normal KD: Feature Imitation}
+In Normal KD, forward hooks capture multi-scale FPN feature maps $\{f_l^t\}_{l=1}^L$ from the frozen teacher and $\{f_l^s\}_{l=1}^L$ from the trainable student. Learnable $1\times 1$ convolutional adapters project student channels into the teacher's 256-channel FPN space. In Phase I, we applied a foreground-aware weighted MSE loss using a teacher magnitude mask $M_l$:
+\begin{equation}
+\mathcal{L}_{\text{KD}}^{\text{fg}} = \frac{1}{L} \sum_{l=1}^{L} \frac{\sum_{h,w} M_l \cdot \| f_l^s - f_l^t \|_2^2}{N_{\text{fg}} \cdot C},
+\label{eq:normalkd_fg}
+\end{equation}
+and in Phase II evaluated standard FPN feature MSE ($\mathcal{L}_{\text{MSE}}$) combined with the detection objective:
+\begin{equation}
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{det}} + \alpha \cdot \mathcal{L}_{\text{KD}}, \quad \alpha = 0.5.
+\label{eq:normalkd}
+\end{equation}
+Because dense high-dimensional FPN maps produce large MSE magnitudes ($\sim$3.2--3.5 compared to $\sim$0.7 for $\mathcal{L}_{\text{det}}$), raw feature imitation can easily overwhelm task gradients on limited training data.
+
+\subsection{CrossKD and Foreground-Masked CrossKD on RetinaNet}
+To eliminate the target conflict between ground-truth supervision and teacher soft targets, CrossKD~\cite{wang2024crosskd} splits both the classification and regression heads after the $k$-th convolutional layer ($k = 3$ of 4 hidden layers, shown optimal in~\cite{wang2024crosskd}). Intermediate student features $\hat{h}_{\text{cls}}^s, \hat{h}_{\text{reg}}^s$ are first aligned to the teacher's channel-wise mean and variance statistics before entering the frozen teacher's remaining head layers:
+\begin{equation}
+\tilde{h}_c = \frac{\hat{h}_c^s - \mu_c^s}{\sigma_c^s + \epsilon} \cdot \sigma_c^t + \mu_c^t,
+\label{eq:align_scale}
+\end{equation}
+where $\mu_c, \sigma_c$ denote per-channel mean and standard deviation. For heterogeneous backbones (ResNet-50 $\rightarrow$ MobileNetV3-Small), learnable $1\times 1$ channel adapters precede statistical alignment. Passing $\tilde{h}$ through the frozen teacher's final convolutional layer and prediction layer yields cross-head predictions $\hat{p}_{\text{cls}}^s$ and $\hat{p}_{\text{reg}}^s$.
+
+Classification distillation employs Quality Focal Loss (QFL)~\cite{li2020gfl}:
+\begin{equation}
+\mathcal{L}_{\text{sd}} = |\sigma(p_{\text{cls}}^t) - \sigma(\hat{p}_{\text{cls}}^s)|^\beta \cdot \text{BCE}(\hat{p}_{\text{cls}}^s, \sigma(p_{\text{cls}}^t)),
+\label{eq:qfl}
+\end{equation}
+where $\sigma(\cdot)$ is the sigmoid activation ($\beta = 1$ in Phase I; $\beta = 2$ in candidate-focused Phase III). Regression distillation applies Generalized IoU (GIoU) loss~\cite{rezatofghi2019giou} on decoded bounding boxes:
+\begin{equation}
+\mathcal{L}_{\text{rd}} = 1 - \text{GIoU}\big(\text{decode}(\hat{p}_{\text{reg}}^s), \text{decode}(p_{\text{reg}}^t)\big).
+\label{eq:giou}
+\end{equation}
+The total CrossKD loss is $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{det}} + \lambda_{\text{cls}}\mathcal{L}_{\text{sd}} + \lambda_{\text{reg}}\mathcal{L}_{\text{rd}}$, where we ablate $\lambda \in \{1.0, 0.25\}$.
+
+To diagnose small-object ($\text{mAP}_S$) degradation observed on MobileNetV3-Small in Phase III, we further formulate \textbf{Foreground-Masked CrossKD (FG-CrossKD)} (illustrated in Fig.~\ref{fig:arch_fg_crosskd}), restricting QFL to candidate spatial locations and weighting GIoU by squared teacher confidence over foreground masks ($\text{conf}^t > 0.15$) so background clutter on high-resolution $P_3$ maps ($\sim$30k empty anchors) does not dilute small-target gradients.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{arch_crosskd_fcos_novel.png}
+\caption{Overall framework of our novel \textbf{CrossKD-FCOS} architecture for satellite aerial object detection. Extending CVPR 2024 CrossKD~\cite{wang2024crosskd} to anchor-free FCOS introduces three key contributions: (1) post-GroupNorm, pre-ReLU interception inside \texttt{FCOSHead} ($k=3$); (2) \texttt{F.relu(bbox\_reg)} + \texttt{BoxLinearCoder} decoding with foreground-masked GIoU; and (3) novel 3rd-branch Centerness (\texttt{bbox\_ctrness}) BCE distillation.}
+\label{fig:arch_crosskd_fcos}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{arch_fg_crosskd_retinanet.png}
+\caption{Architecture of our \textbf{Foreground-Masked CrossKD (FG-CrossKD)} and dataset-specific K-means anchors for ultra-lightweight satellite edge deployment on 8.86M-param MobileNetV3-Small.}
+\label{fig:arch_fg_crosskd}
+\end{figure*}
+
+\subsection{Novel CrossKD-FCOS with Centerness Distillation}
+A key original contribution completed after the Mid Evaluation (Phase III) is adapting CrossKD to TorchVision's anchor-free \texttt{FCOSHead} (Fig.~\ref{fig:arch_crosskd_fcos}). Unlike RetinaNet, FCOS presents three structural distinctions:
+\begin{enumerate}
+\item Each of the four head tower blocks comprises \texttt{(Conv2d, GroupNorm(32), ReLU)} rather than plain \texttt{(Conv2d, ReLU)}.
+\item Bounding-box offsets pass through \texttt{F.relu()} to guarantee non-negative $(l, t, r, b)$ distances and are decoded via \texttt{BoxLinearCoder} relative to per-level feature-map strides rather than anchor templates.
+\item The regression tower emits a third parallel prediction head, \texttt{bbox\_ctrness}, predicting scalar centerness logits $p_{\text{ctr}}$ that suppress low-quality peripheral boxes.
+\end{enumerate}
+
+In our \textbf{CrossKD-FCOS} architecture, we attach a single-pass \texttt{FeatureHook} to capture student tower features immediately after \texttt{GroupNorm} at block 3 ($k = 3$), avoiding any duplicate student forward pass or redundant computation graph. After channel-wise statistical alignment, these intermediate classification and regression tensors are routed through the frozen teacher's block 4 and its three prediction heads (\texttt{cls\_logits}, \texttt{bbox\_regression}, and \texttt{bbox\_ctrness}), producing cross-head outputs $\hat{p}_{\text{cls}}^s$, $\hat{p}_{\text{reg}}^s$, and $\hat{p}_{\text{ctr}}^s$.
+
+We define three masked prediction-space distillation losses:
+\begin{align}
+\mathcal{L}_{\text{QFL}}^{\text{cls}} &= \text{QFL}_{\beta=2}\big(\hat{p}_{\text{cls}}^s, \sigma(p_{\text{cls}}^t)\big) \odot M_{\text{cand}}, \label{eq:fcos_cls}\\
+\mathcal{L}_{\text{GIoU}}^{\text{reg}} &= \big[1 - \text{GIoU}\big(\text{dec}(\hat{p}_{\text{reg}}^s), \text{dec}(p_{\text{reg}}^t)\big)\big] \odot M_{\text{fg}}, \label{eq:fcos_reg}\\
+\mathcal{L}_{\text{BCE}}^{\text{ctr}} &= \text{BCEWithLogits}\big(\hat{p}_{\text{ctr}}^s, \sigma(p_{\text{ctr}}^t)\big) \odot M_{\text{fg}}, \label{eq:fcos_ctr}
+\end{align}
+where $M_{\text{cand}}$ selects candidate regions, $M_{\text{fg}}$ isolates high-confidence teacher foreground pixels ($\sqrt{\text{cls}_{\max}^t \cdot \text{ctr}^t} > 0.15$), and $\text{dec}(\cdot)$ denotes \texttt{BoxLinearCoder} decoding. Combining all three terms with balanced weights yields the final CrossKD-FCOS objective:
+\begin{equation}
+\mathcal{L}_{\text{total}}^{\text{FCOS}} = \mathcal{L}_{\text{det}} + 0.25\,\mathcal{L}_{\text{QFL}}^{\text{cls}} + 0.25\,\mathcal{L}_{\text{GIoU}}^{\text{reg}} + 0.25\,\mathcal{L}_{\text{BCE}}^{\text{ctr}}.
+\label{eq:fcos_total}
+\end{equation}
+During backpropagation, $\mathcal{L}_{\text{det}}$ updates the entire student network, while all three distillation gradients flow exclusively through the frozen teacher block 4 back into the student's early head blocks, FPN, and backbone, preserving conflict-free optimization.
+
+\section{Experimental Setup and Implementation}
+
+\subsection{Dataset Selection: From DOTA-v1.0 to NWPU VHR-10}
+In Phase I (Semester 6), we initially targeted DOTA-v1.0~\cite{xia2018dota} (2,806 images up to $20{,}000 \times 20{,}000$ px, 188,282 instances, 15 classes, Oriented Bounding Boxes, 22 GB) on Kaggle's dual NVIDIA T4 GPU environment ($2 \times 15$ GB VRAM). Three hard engineering bottlenecks blocked large-scale iteration: (1) persistent CUDA out-of-memory errors even at batch size 1 on ultra-high-resolution imagery and multi-level FPN pyramids; (2) training speeds of 2--3 hours per epoch even after tile cropping, exceeding Kaggle session quotas for multi-epoch ablations; and (3) fixed container runtimes prohibiting custom Conda environments required by MMDetection, compounded by the need to re-engineer HBB CrossKD anchors and GIoU for rotated OBB geometry.
+
+We therefore adopted NWPU VHR-10~\cite{cheng2014nwpu}, which contains 650 positive VHR aerial images (plus 150 negative background images; 77 MB total) annotated with 3,896 HBB instances across 10 geospatial categories. Using a fixed random seed (\texttt{seed=42}), we partition the 650 positive images into 550 training and 100 test images. Table~\ref{tab:nwpu_stats} details the class counts, median scales, and median aspect ratios across all 10 categories, illustrating the $6\times$ scale span from tiny vehicles (43.1 px) to ground track fields (245.7 px) and the severe class imbalance (757 airplanes vs.\ 124 bridges).
+
+\begin{table}[t]
+\centering
+\caption{NWPU VHR-10 Class Distribution and Geometric Statistics Across All 3,896 Annotated Instances.}
+\label{tab:nwpu_stats}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Object Class} & \textbf{Instances} & \textbf{Med. Scale (px)} & \textbf{Med. AR} \\
+\midrule
+Airplane & 757 & 70.4 & 1.02 \\
+Storage Tank & 655 & 52.0 & 1.02 \\
+Vehicle & 598 & 43.1 & 1.07 \\
+Tennis Court & 524 & 58.2 & 0.86 \\
+Baseball Diamond & 390 & 78.0 & 1.16 \\
+Ship & 302 & 51.3 & 1.11 \\
+Harbor & 224 & 91.2 & 1.19 \\
+Ground Track Field & 163 & 245.7 & 0.92 \\
+Basketball Court & 159 & 80.9 & 1.08 \\
+Bridge & 124 & 141.8 & 1.18 \\
+\midrule
+\textbf{Total / Span} & \textbf{3,896} & \textbf{43.1--245.7} & \textbf{0.86--1.19} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Protocol and Self-Contained Implementation}
+All models are implemented in pure PyTorch and TorchVision without MMDetection dependencies, using forward hooks for FPN/head feature extraction, custom \texttt{BackboneWithFPN} wrappers for MobileNetV3-Small (stages 3, 8, and 12 with 24, 48, and 576 channels projected to 256) and ConvNeXt-Tiny (strides 8, 16, and 32 with 192, 384, and 768 channels), and shared teacher anchor generators for consistent decoding.
+\begin{itemize}
+\item \textbf{Phase I (Semester 6 Baseline Recipe):} Trained for 25 epochs using SGD (initial lr 0.001, momentum 0.9, weight decay $5\times 10^{-4}$), MultiStepLR decay ($\gamma = 0.1$) at epochs 15 and 22, batch size 4, on Kaggle T4/P100 GPUs without photometric/flip augmentations.
+\item \textbf{Phase II \& III (Semester 7 Unified Recipe):} To combat small-dataset overfitting, we integrated detection-aware augmentations via \texttt{torchvision.transforms.v2}: \texttt{RandomHorizontalFlip} ($p=0.5$), \texttt{RandomVerticalFlip} ($p=0.3$), and \texttt{RandomPhotometricDistort} ($p=0.5$), followed by \texttt{ClampBoundingBoxes} and \texttt{SanitizeBoundingBoxes}. Optimization used SGD ($\text{lr}=0.001$, momentum 0.9, weight decay $5\times 10^{-4}$), a 500-iteration linear warmup (\texttt{start\_factor} $= 1/3$), MultiStepLR decay at epochs $[15, 22]$ ($\gamma=0.1$), gradient clipping (\texttt{max\_norm} $= 35.0$), batch size 4, and 25 epochs on NVIDIA Tesla T4 GPUs.
+\end{itemize}
+
+\subsection{Evaluation Metrics and Hardware Profiling}
+Detection accuracy is reported using standard COCO metrics on the 100-image test split: overall mAP (IoU 0.50:0.95), $\text{mAP}_{50}$, $\text{mAP}_{75}$, scale-specific $\text{mAP}_S$, $\text{mAP}_M$, $\text{mAP}_L$, and mean Average Recall (mAR@100). In Phase III, hardware efficiency is benchmarked uniformly at $800\times 800$ input resolution across parameter count, checkpoint disk size (MB), computational complexity (GFLOPs), NVIDIA Tesla T4 GPU latency (ms) and throughput (FPS), CPU latency (ms) and throughput (FPS), and peak GPU VRAM (MB).
+
+\section{Experimental Results and Analysis}
+
+\subsection{Phase I Results: Semester 6 Foundation Study}
+Table~\ref{tab:sem6_results} summarizes our initial Semester 6 benchmark across three RetinaNet teacher-student pairs of increasing architectural gap: homogeneous ResNet-101 $\rightarrow$ ResNet-50, deeper homogeneous ResNet-50 $\rightarrow$ ResNet-18, and heterogeneous ResNet-50 $\rightarrow$ MobileNetV3-Small.
+
+\begin{table*}[t]
+\centering
+\caption{Phase I (Semester 6) Initial RetinaNet Distillation Results on NWPU VHR-10 (Test Split: 100 Images, Default Recipe Without Augmentations). Best Student Results per Pair Are Highlighted in Bold.}
+\label{tab:sem6_results}
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Teacher $\rightarrow$ Student Pair} & \textbf{Method} & \textbf{mAP} & \textbf{mAP\textsubscript{50}} & \textbf{mAP\textsubscript{75}} & \textbf{mAP\textsubscript{S}} & \textbf{mAP\textsubscript{M}} & \textbf{mAP\textsubscript{L}} \\
+\midrule
+\multicolumn{8}{l}{\textit{Pair 1 (Homogeneous): ResNet-101 ($\sim$57M) $\rightarrow$ ResNet-50 ($\sim$36M)}} \\
+ResNet-101 (Teacher) & Teacher Baseline & 0.4698 & 0.8427 & 0.4872 & 0.4371 & 0.4348 & 0.4373 \\
+R101 $\rightarrow$ R50 & Student Baseline & \textbf{0.4655} & \textbf{0.8458} & \textbf{0.4862} & \textbf{0.3337} & \textbf{0.4245} & \textbf{0.5059} \\
+R101 $\rightarrow$ R50 & Normal KD ($\alpha = 0.5$) & 0.4064 & 0.7628 & 0.3822 & 0.1801 & 0.3832 & 0.4200 \\
+\midrule
+\multicolumn{8}{l}{\textit{Pair 2 (Homogeneous): ResNet-50 ($\sim$36M) $\rightarrow$ ResNet-18 ($\sim$20M)}} \\
+ResNet-50 (Teacher) & Teacher Baseline & 0.4655 & 0.8458 & 0.4862 & 0.3337 & 0.4245 & 0.5059 \\
+R50 $\rightarrow$ R18 & Student Baseline & \textbf{0.3784} & \textbf{0.7089} & \textbf{0.3735} & \textbf{0.1556} & \textbf{0.3437} & \textbf{0.4106} \\
+R50 $\rightarrow$ R18 & Normal KD ($\alpha = 0.5$) & 0.3356 & 0.6357 & 0.3225 & 0.1000 & 0.3048 & 0.3692 \\
+R50 $\rightarrow$ R18 & CrossKD ($\lambda = 1.0$) & 0.2407 & 0.4212 & 0.2726 & 0.0013 & 0.2060 & 0.3021 \\
+\midrule
+\multicolumn{8}{l}{\textit{Pair 3 (Heterogeneous): ResNet-50 ($\sim$36M) $\rightarrow$ MobileNetV3-Small ($\sim$3.5M)}} \\
+ResNet-50 (Teacher) & Teacher Baseline & 0.4655 & 0.8458 & 0.4862 & 0.3337 & 0.4245 & 0.5059 \\
+R50 $\rightarrow$ MobileNetV3 & Student Baseline & \textbf{0.3205} & \textbf{0.6856} & \textbf{0.2624} & 0.1123 & \textbf{0.2826} & 0.3557 \\
+R50 $\rightarrow$ MobileNetV3 & Normal KD ($\alpha = 0.5$) & 0.2845 & 0.5961 & 0.2161 & \textbf{0.2182} & 0.2442 & 0.2714 \\
+R50 $\rightarrow$ MobileNetV3 & CrossKD ($\lambda = 1.0$) & 0.3092 & 0.6665 & 0.2298 & 0.0622 & 0.2696 & \textbf{0.3974} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Three critical insights emerged from Phase I that directly guided our Semester 7 research:
+\begin{enumerate}
+\item \textbf{Small-Data Sensitivity:} Unlike MS COCO (118K images), standalone student baselines outperformed uncalibrated KD on NWPU VHR-10's 550 training images. Heavy unannealed distillation weights ($\lambda = 1.0$) destabilized RetinaNet-R18 ($0.3784 \rightarrow 0.2407$ mAP), causing small-object collapse ($\text{mAP}_S = 0.0013$).
+\item \textbf{Consistent Normal KD Degradation:} Feature imitation degraded accuracy across all three pairs (e.g., $-0.0591$ mAP on R50, $-0.0428$ on R18, $-0.0360$ on MobileNetV3), confirming the gradient conflict hypothesis.
+\item \textbf{Cross-Architecture Resilience:} On the heterogeneous R50 $\rightarrow$ MobileNetV3 pair, CrossKD (0.3092 mAP) outperformed Normal KD (0.2845 mAP) and achieved the highest large-object accuracy ($\text{mAP}_L = 0.3974$, surpassing the 0.3557 student baseline by +4.17 points), demonstrating the value of cross-head transfer when representation spaces diverge.
+\end{enumerate}
+
+\subsection{Phase II \& III: Complete 14-Experiment Unified Study}
+Building on Phase I, we upgraded the pipeline in Semester 7 with detection-aware augmentations, linear warmup, and gradient clipping, executing a systematic 14-experiment benchmark across Semester 7 Mid Evaluation (Phase II) and Semester 7 Final Evaluation (Phase III). Table~\ref{tab:sem7_14exp} presents the complete accuracy hierarchy across all 14 experiments, and Fig.~\ref{fig:kd_comparison} visually contrasts RetinaNet KD, MobileNetV3 edge distillation, and anchor-free CrossKD-FCOS.
+
+\begin{table*}[t]
+\centering
+\caption{Complete 14-Experiment Unified Benchmark on NWPU VHR-10 (Semester 7 Mid and Final Evaluations, Unified Augmentation \& Warmup Recipe).}
+\label{tab:sem7_14exp}
+\begin{tabular}{llccccc}
+\toprule
+\textbf{Model / Experiment} & \textbf{Role / Variant} & \textbf{Phase} & \textbf{Params} & \textbf{mAP} & \textbf{mAP\textsubscript{50}} & \textbf{mAP\textsubscript{75}} \\
+\midrule
+FCOS-R50 & Anchor-Free Teacher & Mid/Final & 32.08M & \textbf{0.5318} & \textbf{89.60\%} & \textbf{56.58\%} \\
+RetinaNet-R101 & Anchor-Based Teacher & Mid & 50.56M & 0.4780 & 86.63\% & --- \\
+\textbf{CrossKD-FCOS-R18 (Ours)} & \textbf{Novel Anchor-Free KD} & \textbf{Final} & \textbf{19.11M} & \textbf{0.4723} & \textbf{85.66\%} & \textbf{49.97\%} \\
+RetinaNet-R50 (v3) & Anchor-Based Teacher (K-Means) & Mid & 31.62M & 0.4625 & 84.66\% & 48.10\% \\
+FCOS-R18 & Anchor-Free Student Base & Final & 19.11M & 0.4581 & 84.21\% & 46.60\% \\
+RetinaNet-R18 & Anchor-Based Student Base & Mid & 18.59M & 0.4176 & 77.44\% & 41.97\% \\
+CrossKD R18 ($\alpha = 0.25$) & RetinaNet KD Student & Mid & 18.59M & 0.3868 & 73.78\% & 37.44\% \\
+ConvNeXt-Tiny (SGD) & Modern Backbone Teacher & Mid & 35.93M & 0.3108 & 61.33\% & --- \\
+MobileNetV3 Base & Edge Student (No KD) & Final & 8.86M & 0.3076 & 62.68\% & 25.23\% \\
+CrossKD MobileNetV3 ($\alpha = 0.25$) & Edge KD Student & Final & 8.86M & 0.3036 & 62.70\% & 24.46\% \\
+FG-CrossKD MobileNetV3 ($\alpha = 0.25$) & FG-Masked Edge KD & Final & 8.86M & 0.3011 & 61.97\% & 23.76\% \\
+CrossKD R18 ($\alpha = 1.0$) & RetinaNet KD (High Weight) & Mid & 18.59M & 0.2900 & 54.06\% & 27.13\% \\
+CrossKD R18 (Mismatch) & Mismatched Anchors & Mid & 18.59M & 0.1736 & 35.19\% & 15.21\% \\
+Normal KD R18 ($\alpha = 0.5$) & Feature MSE KD & Mid & 18.59M & 0.1600 & 29.41\% & 17.33\% \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{kd_comparison_bar.png}
+\caption{COCO mAP comparison across RetinaNet-R18 KD ablations, MobileNetV3-Small edge study, and anchor-free CrossKD-FCOS.}
+\label{fig:kd_comparison}
+\end{figure}
+
+\subsection{Phase II Analysis: Work Completed Up to Mid Evaluation}
+Four core empirical findings were established during Semester 7 Mid Evaluation:
+\begin{enumerate}
+\item \textbf{Anchor-Free Superiority Over Anchor-Based Teachers:} Even before introducing distillation, replacing anchor-based RetinaNet with anchor-free FCOS produced dramatic accuracy improvements. FCOS-R50 (32.08M params) reached \textbf{0.5318 mAP} (89.60\% $\text{mAP}_{50}$, 56.58\% $\text{mAP}_{75}$), outperforming both RetinaNet-R50 (0.4625 mAP) by +6.93 points and the significantly heavier RetinaNet-R101 (50.56M params, 0.4780 mAP) by +5.38 points. Because aerial targets are densely packed with $6\times$ scale diversity, per-pixel regression eliminates excessive anchor overlap and heuristic IoU matching thresholds.
+\item \textbf{K-Means Anchor Optimization and Anchor-Consistency Proof:} Table~\ref{tab:kmeans_mismatch} compares COCO default priors against our K-means aerial priors. Crucially, when we distilled a COCO-anchor RetinaNet-R50 teacher into a K-means-anchor RetinaNet-R18 student, CrossKD suffered a catastrophic \textbf{40\% relative mAP collapse} ($0.2900 \rightarrow 0.1736$ mAP; $\text{mAP}_{50}: 54.06\% \rightarrow 35.19\%$). Because the frozen teacher regression head predicts offsets parameterized by its own anchor boxes, mismatched anchor geometry corrupts cross-head box decoding. Enforcing identical anchor definitions between teacher and student is therefore mandatory.
+\item \textbf{KD Loss Weight Sensitivity and CrossKD vs.\ Normal KD:} Under the augmented Semester 7 recipe, RetinaNet-R18 baseline improved from 0.3784 (Phase I) to 0.4176 mAP (77.44\% $\text{mAP}_{50}$). Normal KD ($\alpha = 0.5$) collapsed to 0.1600 mAP (29.41\% $\text{mAP}_{50}$) because raw feature-map MSE gradients ($\sim$3.5) overwhelmed detection supervision ($\sim$0.7). CrossKD outperformed Normal KD by $2.4\times$: tuning the distillation weight from $\alpha = 1.0$ (0.2900 mAP) down to $\alpha = 0.25$ boosted CrossKD-R18 by \textbf{+33\%} to 0.3868 mAP (73.78\% $\text{mAP}_{50}$). Nevertheless, because standalone RetinaNet-R18 (0.4176) already reached 90.3\% of the RetinaNet-R50 teacher (0.4625), the narrow capacity gap on 550 images prevented anchor-based RetinaNet KD from exceeding the student baseline.
+\item \textbf{Modern Backbone Coupling (ConvNeXt-Tiny):} Replacing ResNet-50 with ConvNeXt-Tiny (35.93M params) under the unified SGD recipe resulted in only 0.3108 mAP (61.33\% $\text{mAP}_{50}$), lagging ResNet-50 by $-15.17$ mAP points due to optimizer-architecture mismatch (ConvNeXt relies on AdamW and cosine decay) and reduced inductive bias on 550 training images.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{K-Means Anchor Optimization on NWPU VHR-10 (3,896 GT Boxes) and Effect of Teacher-Student Anchor Mismatch on CrossKD-R18.}
+\label{tab:kmeans_mismatch}
+\begin{tabular}{p{1.9cm}p{3.4cm}p{2.3cm}}
+\toprule
+\textbf{Config} & \textbf{Anchor Sizes (px) / Ratios} & \textbf{CrossKD-R18} \\
+\midrule
+COCO Default & $(32,64,128,256,512)$ / $(0.5,1.0,2.0)$ & 0.2900 mAP (matched) \\
+NWPU K-Means & $(45,72,109,199,287)$ / $(0.9,1.54,2.9)$ & 0.1736 mAP (mismatched) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phase III Breakthrough (Post-Mid Work): Novel CrossKD-FCOS}
+To resolve the anchor-based KD bottleneck and fulfill our primary Mid-Evaluation commitment, we developed and trained \textbf{CrossKD-FCOS} (FCOS-R50 $\rightarrow$ FCOS-R18) with GroupNorm tower hold, BoxLinearCoder GIoU, candidate-focused QFL, and our novel foreground-masked Centerness BCE distillation. Table~\ref{tab:fcos_breakthrough} compares CrossKD-FCOS-R18 against its FCOS-R18 baseline and all heavy teacher models.
+
+CrossKD-FCOS-R18 achieves consistent, positive knowledge transfer across every evaluation metric at zero extra inference cost:
+\begin{itemize}
+\item Overall mAP increases from 0.4581 to \textbf{0.4723 (+1.42 pts)}, and $\text{mAP}_{50}$ rises from 84.21\% to \textbf{85.66\% (+1.45\%)}.
+\item Strict localization accuracy $\text{mAP}_{75}$ jumps from 46.60\% to \textbf{49.97\% (+3.37 pts)}, demonstrating that foreground-masked GIoU coupled with Centerness BCE distillation substantially tightens predicted bounding boxes.
+\item Recall mAR@100 improves from 0.5580 to \textbf{0.5781 (+2.01 pts)}.
+\item \textbf{Teacher-Surpassing Efficiency:} CrossKD-FCOS-R18 (19.11M params, 190.0 GFLOPs, 10.6 FPS) outperforms the heavier RetinaNet-R50 teacher (31.62M params, 690.0 GFLOPs, 3.5 FPS) across all metrics at \textbf{$3.6\times$ fewer FLOPs} and \textbf{$3.0\times$ higher GPU throughput}, while retaining 98.8\% of RetinaNet-R101's accuracy at $4.1\times$ fewer FLOPs and $3.4\times$ faster GPU inference.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Phase III Breakthrough: Novel CrossKD-FCOS-R18 Compared Against FCOS-R18 Baseline and Heavy Teacher Detectors on NWPU VHR-10.}
+\label{tab:fcos_breakthrough}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{GFLOPs} & \textbf{GPU FPS} & \textbf{mAP} & \textbf{mAP\textsubscript{50}} & \textbf{mAP\textsubscript{75}} & \textbf{mAR@100} \\
+\midrule
+FCOS-R50 (Teacher) & 32.08M & 251.4 & 7.9 & 0.5318 & 89.60\% & 56.58\% & 0.6124 \\
+FCOS-R18 (Student Baseline) & 19.11M & 190.0 & 10.6 & 0.4581 & 84.21\% & 46.60\% & 0.5580 \\
+\textbf{CrossKD-FCOS-R18 (Ours)} & \textbf{19.11M} & \textbf{190.0} & \textbf{10.6} & \textbf{0.4723} & \textbf{85.66\%} & \textbf{49.97\%} & \textbf{0.5781} \\
+\textit{Gain over FCOS-R18 Baseline} & \textit{+0\% overhead} & \textit{+0\% overhead} & \textit{---} & \textit{+0.0142} & \textit{+1.45\%} & \textit{+3.37\%} & \textit{+0.0201} \\
+\midrule
+RetinaNet-R50 (Teacher) & 31.62M & 690.0 & 3.5 & 0.4625 & 84.66\% & 48.10\% & 0.5559 \\
+RetinaNet-R101 (Teacher) & 50.56M & 784.7 & 3.1 & 0.4780 & 86.63\% & --- & 0.5574 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Phase III Edge Study (Post-Mid Work): MobileNetV3-Small and FG-CrossKD}
+To verify whether RetinaNet CrossKD failed on ResNet-18 solely due to a narrow teacher-student gap, we evaluated an ultra-lightweight student---RetinaNet-MobileNetV3-Small (8.86M total parameters, 33.9 MB storage, $3.6\times$ lighter than RetinaNet-R50)---across standalone training, standard CrossKD ($\alpha = 0.25$), and diagnostic Foreground-Masked CrossKD ($\alpha = 0.25$). Results are reported in Table~\ref{tab:mnv3_study}.
+
+\begin{table}[t]
+\centering
+\caption{Phase III Ultra-Lightweight RetinaNet-MobileNetV3-Small (8.86M Params) Scale-Specific Distillation Study.}
+\label{tab:mnv3_study}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Variant} & \textbf{mAP} & \textbf{mAP\textsubscript{50}} & \textbf{mAP\textsubscript{S}} & \textbf{mAP\textsubscript{M}} & \textbf{mAP\textsubscript{L}} \\
+\midrule
+Baseline (No KD) & \textbf{0.3076} & 62.68\% & \textbf{0.2743} & 0.2794 & 0.3239 \\
+CrossKD ($\alpha = 0.25$) & 0.3036 & \textbf{62.70\%} & 0.2172 & 0.2821 & \textbf{0.3669} \\
+FG-CrossKD ($\alpha = 0.25$) & 0.3011 & 61.97\% & 0.1924 & \textbf{0.2822} & 0.3018 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Standard CrossKD matched baseline $\text{mAP}_{50}$ (62.70\% vs.\ 62.68\%) and boosted $\text{mAP}_L$ by +4.30 points ($0.3239 \rightarrow 0.3669$), mirroring our Phase I finding. However, $\text{mAP}_S$ dropped by $-5.71$ points ($0.2743 \rightarrow 0.2172$). Applying Foreground-Masked CrossKD to suppress background noise on $P_3$ yielded 0.3011 mAP, confirming that narrow 24- and 48-channel early MobileNetV3-Small stages lose fine-grained spatial cues on slender aerial structures, and anchor-based RetinaNet KD hits a fundamental architectural and small-data ceiling on 550 images.
+
+\subsection{Phase III Hardware and Satellite Efficiency Benchmarking}
+To assess real-world suitability for orbital flight computers, Table~\ref{tab:hw_benchmark} profiles all seven detector architectures at $800\times 800$ input resolution on an NVIDIA Tesla T4 GPU and host CPU, and Fig.~\ref{fig:pareto} plots the resulting Pareto frontier.
+
+\begin{table*}[t]
+\centering
+\caption{Phase III Hardware and Satellite Deployment Efficiency Benchmark Across All Seven Architectures ($800\times 800$ Input Resolution, NVIDIA Tesla T4 GPU and CPU).}
+\label{tab:hw_benchmark}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model ($800\times 800$)} & \textbf{Params} & \textbf{Size (MB)} & \textbf{GFLOPs} & \textbf{GPU ms (FPS)} & \textbf{CPU ms (FPS)} & \textbf{Peak VRAM} & \textbf{mAP\textsubscript{50}} \\
+\midrule
+RetinaNet-R101 & 50.56M & 193.7 & 784.7 & 319.8 ms (3.1) & 4580.6 ms (0.22) & 459.5 MB & 86.63\% \\
+RetinaNet-R50 & 31.62M & 121.0 & 690.0 & 285.0 ms (3.5) & 4254.9 ms (0.24) & 387.1 MB & 84.66\% \\
+RetinaNet-R18 & 18.59M & 71.0 & 624.7 & 256.8 ms (3.9) & 3401.2 ms (0.29) & 278.8 MB & 77.44\% \\
+RetinaNet-ConvNeXt-T & 35.93M & 137.1 & 259.6 & 142.6 ms (7.0) & 1438.9 ms (0.69) & 308.2 MB & 61.33\% \\
+FCOS-R50 (Teacher) & 32.08M & 122.8 & 251.4 & 126.1 ms (7.9) & 1859.5 ms (0.54) & 318.0 MB & \textbf{89.60\%} \\
+\textbf{CrossKD-FCOS-R18 (Ours)} & \textbf{19.11M} & \textbf{73.0} & \textbf{190.0} & \textbf{94.1 ms (10.6)} & \textbf{1092.4 ms (0.92)} & \textbf{217.3 MB} & \textbf{85.66\%} \\
+RetinaNet-MobileNetV3 & \textbf{8.86M} & \textbf{33.9} & \textbf{146.0} & \textbf{68.3 ms (14.6)} & \textbf{704.9 ms (1.42)} & \textbf{94.9 MB} & 62.70\% \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{pareto_efficiency.png}
+\caption{Pareto frontier of mAP\textsubscript{50} versus GPU throughput in FPS (left) and FP32 model storage size in MB (right) across all 7 evaluated architectures.}
+\label{fig:pareto}
+\end{figure*}
+
+Two architectural insights stand out from hardware profiling:
+\begin{enumerate}
+\item \textbf{Why FCOS Cuts Compute by $3.3\times$:} Despite comparable parameter counts (19.11M vs.\ 18.59M), CrossKD-FCOS-R18 consumes only \textbf{190.0 GFLOPs} versus RetinaNet-R18's \textbf{624.7 GFLOPs} and runs $2.7\times$ faster on GPU (10.6 vs.\ 3.9 FPS) and $3.1\times$ faster on CPU (0.92 vs.\ 0.29 FPS). This arises because FCOS predicts 1 box per location across $P_3$--$P_7$ (strides 8--128), whereas TorchVision's RetinaNet evaluates 3 anchors per location starting at the dense high-resolution $P_2$ pyramid level (stride 4).
+\item \textbf{Orbital Pareto Frontier:} Three distinct models define the deployment frontier: (a) \textit{FCOS-R50} for maximum-accuracy high-power payloads (89.60\% $\text{mAP}_{50}$, 122.8 MB, 7.9 FPS); (b) \textit{CrossKD-FCOS-R18} as the optimal balanced satellite detector (85.66\% $\text{mAP}_{50}$, 73.0 MB, 217.3 MB VRAM, 10.6 FPS GPU / 0.92 FPS CPU---$3.4\times$ GPU speedup and $4.2\times$ CPU speedup over RetinaNet-R101); and (c) \textit{RetinaNet-MobileNetV3} for ultra-constrained CubeSat budgets (33.9 MB storage, 94.9 MB VRAM, 14.6 FPS GPU / 1.42 FPS CPU---$5.7\times$ smaller storage and $6.5\times$ faster CPU inference than RetinaNet-R101).
+\end{enumerate}
+
+\subsection{Per-Class AP Breakdown and Qualitative Scene Analysis}
+Table~\ref{tab:per_class_ap} details per-class AP across all 10 NWPU VHR-10 categories for our representative teachers and distilled students. Remarkably, CrossKD-FCOS-R18 outperforms RetinaNet-R50 by \textbf{+19.06 AP points} on densely packed Storage Tanks (0.6486 vs.\ 0.4580)---even surpassing its own FCOS-R50 teacher (0.6423)---and by \textbf{+11.86 AP points} on Ground Track Fields (0.7177 vs.\ 0.5991). Conversely, rare, elongated categories with fewer than 225 training instances (Bridge: 124 instances; Harbor: 224 instances) exhibit the lowest AP across all models due to data scarcity and extreme aspect ratios.
+
+\begin{table*}[t]
+\centering
+\caption{Phase III Per-Class COCO AP Breakdown Across All 10 NWPU VHR-10 Categories (Ordered by Peak Teacher Accuracy).}
+\label{tab:per_class_ap}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Class (Median Scale)} & \textbf{FCOS-R50 (Best)} & \textbf{CrossKD-FCOS-R18} & \textbf{RetinaNet-R50 (Best)} & \textbf{FG-CrossKD MobV3} \\
+\midrule
+Ground Track Field (246 px) & 0.7443 & 0.7177 & 0.5991 & 0.3730 \\
+Baseball Diamond (78 px) & 0.6897 & 0.6573 & 0.6945 & 0.6243 \\
+Storage Tank (52 px) & 0.6423 & \textbf{0.6486} & 0.4580 & 0.5007 \\
+Airplane (70 px) & 0.6357 & 0.5569 & 0.5732 & 0.4215 \\
+Ship (51 px) & 0.6032 & 0.5529 & 0.5968 & 0.3726 \\
+Tennis Court (58 px) & 0.5549 & 0.4613 & 0.4789 & 0.1332 \\
+Basketball Court (81 px) & 0.4554 & 0.3587 & 0.3535 & 0.1279 \\
+Vehicle (43 px) & 0.5435 & 0.3872 & 0.4330 & 0.2615 \\
+Harbor (91 px) & 0.2737 & 0.2661 & 0.2229 & 0.0523 \\
+Bridge (142 px) & 0.2006 & 0.1161 & 0.2231 & 0.1445 \\
+\midrule
+\textbf{Overall mAP / mAP\textsubscript{50}} & \textbf{0.5343 / 89.64\%} & \textbf{0.4723 / 85.66\%} & \textbf{0.4633 / 84.72\%} & \textbf{0.3011 / 61.97\%} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Qualitative inspection across four challenging test scenes (Figs.~\ref{fig:vis1}--\ref{fig:vis4}) corroborates these quantitative metrics:
+\begin{itemize}
+\item \textbf{Dense Airport Scene (\texttt{044.jpg}, Fig.~\ref{fig:vis1}):} CrossKD-FCOS-R18 detects virtually every parked aircraft with high confidence (0.70--0.81), closely matching FCOS-R50 despite a 40\% parameter reduction.
+\item \textbf{Tiny Clustered Urban Vehicles (\texttt{429.jpg}, $\sim$43 px, Fig.~\ref{fig:vis2}):} Anchor-free CrossKD-FCOS-R18 cleanly resolves dozens of densely parked adjacent vehicles where anchor-based non-maximum suppression typically merges neighboring detections.
+\item \textbf{Multi-Scale Coastal Ships and Tanks (\texttt{311.jpg}, Fig.~\ref{fig:vis3}):} Simultaneously localizes open-water ships (0.61--0.71 confidence) and dense onshore tank clusters with tight bounding boxes, with only minor low-confidence bridge false positives along linear coastal embankments.
+\item \textbf{Dense Storage Tank Farm (\texttt{314.jpg}, Fig.~\ref{fig:vis4}):} Accurately separates tightly tiled circular storage tanks at 0.78--0.86 confidence, explaining its 0.6486 class AP advantage over anchor-based RetinaNet-R50.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{vis_comparison_4.png}
+\caption{Qualitative detection comparison on dense airport scene (\texttt{044.jpg}): Ground Truth vs.\ CrossKD-FCOS-R18 (Ours) vs.\ FCOS-R50 (Teacher).}
+\label{fig:vis1}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{vis_comparison_1.png}
+\caption{Qualitative detection comparison on tiny clustered urban vehicles ($\sim$43 px median scale, \texttt{429.jpg}): Ground Truth vs.\ CrossKD-FCOS-R18 (Ours) vs.\ FCOS-R50 (Teacher).}
+\label{fig:vis2}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{vis_comparison_3.png}
+\caption{Qualitative detection comparison on multi-scale coastal ships and storage tanks (\texttt{311.jpg}): Ground Truth vs.\ CrossKD-FCOS-R18 (Ours) vs.\ FCOS-R50 (Teacher).}
+\label{fig:vis3}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{vis_comparison_2.png}
+\caption{Qualitative detection comparison on dense storage tank cluster (\texttt{314.jpg}), where CrossKD-FCOS-R18 achieves 0.6486 AP: Ground Truth vs.\ CrossKD-FCOS-R18 (Ours) vs.\ FCOS-R50 (Teacher).}
+\label{fig:vis4}
+\end{figure*}
+
+\section{Conclusion and Future Work}
+
+Across three progressive BTP evaluation phases---Semester 6, Semester 7 Mid Evaluation, and Semester 7 Final Evaluation---we conducted a rigorous investigation into efficient object detection for resource-limited satellites on NWPU VHR-10 using a fully reproducible PyTorch/TorchVision framework. Our study yields three overarching conclusions:
+\begin{enumerate}
+\item \textbf{Architecture Dominates Naive KD:} Switching from anchor-based RetinaNet-R18 to anchor-free FCOS-R18 yields a +6.77\% $\text{mAP}_{50}$ improvement (84.21\% vs.\ 77.44\%) while cutting compute by $3.3\times$ (190.0 vs.\ 624.7 GFLOPs) and accelerating GPU throughput by $2.7\times$.
+\item \textbf{CrossKD-FCOS Unlocks Positive Small-Data Distillation:} Whereas anchor-based RetinaNet KD plateaus on 550 aerial images (verified across ResNet-18, MobileNetV3-Small, and FG-CrossKD), our novel CrossKD-FCOS formulation incorporating GroupNorm tower hold, BoxLinearCoder GIoU, candidate-focused QFL, and foreground-masked Centerness BCE achieves \textbf{0.4723 mAP (85.66\% $\text{mAP}_{50}$, 49.97\% $\text{mAP}_{75}$)}, gaining +1.42 mAP and +3.37 $\text{mAP}_{75}$ over FCOS-R18 and surpassing the RetinaNet-R50 teacher at $3.6\times$ fewer FLOPs.
+\item \textbf{Deployment-Ready Satellite Trade-Offs:} Hardware profiling establishes CrossKD-FCOS-R18 (73.0 MB, 217.3 MB VRAM, 10.6 FPS GPU) as the optimal accuracy-efficiency orbital detector and MobileNetV3-Small (33.9 MB, 94.9 MB VRAM, 14.6 FPS GPU) for ultra-constrained CubeSat payloads.
+\end{enumerate}
+
+\subsection{Future Work}
+Three promising directions extend this work beyond the current BTP: (1) distilling FCOS-R50 into an anchor-free \textbf{FCOS-MobileNetV3-Small} student via CrossKD-FCOS to combine sub-40 MB storage with anchor-free accuracy; (2) scaling CrossKD-FCOS to large-scale remote sensing benchmarks such as \textbf{DIOR} (23,463 images)~\cite{li2020dior} and oriented \textbf{DOTA}~\cite{xia2018dota} to strengthen rare classes (Bridge, Harbor) and oriented detection; and (3) applying INT8/FP16 TensorRT quantization and measuring real-time power and latency on embedded flight hardware such as NVIDIA Jetson Orin Nano.
+
+\section*{Acknowledgment}
+This work was completed as part of the Bachelor of Technology Project (BTP) at the Department of Computer Science and Engineering, Indian Institute of Information Technology, Sri City. We thank the authors of CrossKD~\cite{wang2024crosskd} for their open-source research and the creators of the NWPU VHR-10 dataset~\cite{cheng2014nwpu}. Experiments and hardware benchmarks were executed on Kaggle NVIDIA Tesla T4/P100 GPU instances.
+
+\begin{thebibliography}{18}
+\bibitem{cheng2014nwpu} G. Cheng, J. Han, P. Zhou, and L. Guo, ``Multi-class geospatial object detection and geographic image classification based on collection of part detectors,'' \textit{ISPRS J. Photogramm. Remote Sens.}, vol. 98, pp. 119--132, 2014.
+\bibitem{hinton2015distilling} G. Hinton, O. Vinyals, and J. Dean, ``Distilling the knowledge in a neural network,'' \textit{arXiv preprint arXiv:1503.02531}, 2015.
+\bibitem{romero2015fitnets} A. Romero, N. Ballas, S. E. Kahou, A. Chassang, C. Gatta, and Y. Bengio, ``FitNets: Hints for thin deep nets,'' \textit{arXiv preprint arXiv:1412.6550}, 2014.
+\bibitem{cao2022pkd} W. Cao, Y. Zhang, J. Gao, A. Cheng, K. Cheng, and J. Cheng, ``PKD: General distillation framework for object detectors via Pearson correlation coefficient,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2022.
+\bibitem{wang2024crosskd} J. Wang, Y. Chen, Z. Zheng, X. Li, M.-M. Cheng, and Q. Hou, ``CrossKD: Cross-Head Knowledge Distillation for Object Detection,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2024, pp. 16520--16530.
+\bibitem{yang2022fgd} Z. Yang, Z. Li, X. Jiang, Y. Gong, Z. Yuan, D. Zhao, and C. Yuan, ``Focal and global knowledge distillation for detectors,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2022, pp. 4643--4652.
+\bibitem{zheng2022ld} Z. Zheng, R. Ye, P. Wang, D. Ren, W. Zuo, Q. Hou, and M.-M. Cheng, ``Localization distillation for dense object detection,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2022, pp. 9407--9416.
+\bibitem{lin2017focal} T.-Y. Lin, P. Goyal, R. Girshick, K. He, and P. Doll\'ar, ``Focal loss for dense object detection,'' in \textit{Proc. IEEE Int. Conf. Comput. Vis. (ICCV)}, 2017, pp. 2980--2988.
+\bibitem{lin2017fpn} T.-Y. Lin, P. Doll\'ar, R. Girshick, K. He, B. Hariharan, and S. Belongie, ``Feature pyramid networks for object detection,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2017, pp. 2117--2125.
+\bibitem{tian2019fcos} Z. Tian, C. Shen, H. Chen, and T. He, ``FCOS: Fully convolutional one-stage object detection,'' in \textit{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2019, pp. 9627--9636.
+\bibitem{li2020gfl} X. Li, W. Wang, L. Wu, S. Chen, X. Hu, J. Li, J. Tang, and J. Yang, ``Generalized focal loss: Learning qualified and distributed bounding boxes for dense object detection,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 33, pp. 21002--21012, 2020.
+\bibitem{rezatofghi2019giou} H. Rezatofghi, N. Tsoi, J. Gwak, A. Sadeghian, I. Reid, and S. Savarese, ``Generalized intersection over union: A metric and a loss for bounding box regression,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019, pp. 658--666.
+\bibitem{xia2018dota} G.-S. Xia \textit{et al.}, ``DOTA: A large-scale dataset for object detection in aerial images,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2018, pp. 3974--3983.
+\bibitem{li2022simplecnn} L. Li, G. Cao, J. Liu, and Y. Tong, ``Efficient detection in aerial images for resource-limited satellites,'' \textit{IEEE Geosci. Remote Sens. Lett.}, vol. 19, 2022, Art. no. 6001605.
+\bibitem{he2016resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 770--778.
+\bibitem{howard2019mobilenetv3} A. Howard \textit{et al.}, ``Searching for MobileNetV3,'' in \textit{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2019, pp. 1314--1324.
+\bibitem{liu2022convnext} Z. Liu, H. Mao, C.-Y. Wu, C. Feichtenhofer, T. Darrell, and S. Xie, ``A ConvNet for the 2020s,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2022, pp. 11976--11986.
+\bibitem{li2020dior} K. Li, G. Wan, G. Cheng, L. Meng, and J. Han, ``Object detection in optical remote sensing images: A survey and a new benchmark,'' \textit{ISPRS J. Photogramm. Remote Sens.}, vol. 159, pp. 296--307, 2020.
+\end{thebibliography}
+
+\end{document}
